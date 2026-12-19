@@ -1,6 +1,5 @@
 # Context War — Placement Eligibility Agent
 
-[![tests](https://github.com/mdradyan30/context-war/actions/workflows/test.yml/badge.svg)](https://github.com/mdradyan30/context-war/actions/workflows/test.yml)
 
 **KLYMB.AI Vibe Code Hackathon 2026 · Problem 1 · Solo entry by Md Radyan**
 
@@ -122,8 +121,7 @@ engine — the LLM only widens the range of phrasings it can read.
 
 ## Tests
 
-CI (`.github/workflows/test.yml`) runs the tests, the audit cases
-and a production build on every push. `npm test` runs nine cases covering: the official demo case, an
+`npm test` runs nine cases covering: the official demo case, an
 official correction overriding an earlier record, a proven
 disqualifier, missing evidence, equal-authority conflict, a misleading
 message, a single changed fact flipping the answer (7.0 vs 6.9), and
