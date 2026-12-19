@@ -49,8 +49,8 @@ return `eligible` with exactly D1, D3, D5.
 > insufficient_info."
 
 Outcome: `lib/engine.ts`. Requirement/fact extraction covers CGPA,
-active backlogs and attendance thresholds; the structure generalises
-to further criteria via the LLM path.
+active backlogs and attendance thresholds (later widened — see §9);
+the structure generalises to further criteria via the LLM path.
 
 ## 5. Test design
 
@@ -95,6 +95,23 @@ correction, disqualifier, missing evidence).
 Outcome: all 9 tests pass; `next build` clean; demo case returns
 `{"decision":"eligible","evidence":["D1","D3","D5"]}` — the
 100-point answer from the problem statement.
+
+## 9. Stress test + residual-gap audit (19 Dec)
+
+> "Probe the engine beyond the demo case: branch and graduation-year
+> restrictions, superseding final policies, numeric corrections,
+> Class 10/12 percentages, worded thresholds — then audit what is
+> still missing: attendance, multiple companies, records about a
+> different candidate, percentage-vs-CGPA scale, application
+> deadlines, unusual IDs, two candidates, OR conditions, rounding,
+> backlog cleared after the deadline. Fix only what is cheap and
+> safe; re-verify the original tests and demo case unchanged."
+
+Outcome: extraction widened (branch, graduation year, Class 10/12,
+aggregate percentage, deadlines, OR alternatives, candidate/company
+scoping, "corrected to X" values); 12/12 stress cases and 13/13
+audit cases pass, original 9/9 tests and the demo verdict
+(`eligible`, `["D1","D3","D5"]`) unchanged.
 
 ## Notes
 

@@ -2,6 +2,9 @@
 
 **KLYMB.AI Vibe Code Hackathon 2026 · Problem 1 · Solo entry by Md Radyan**
 
+**Live demo:** https://context-war-mdradyan30-4922s-projects.vercel.app
+**Live API:** `POST https://context-war-mdradyan30-4922s-projects.vercel.app/api/context-war`
+
 Thirty records, one question: does the student qualify for the drive?
 Context War reads the final policy, official student records and any
 corrections, then returns a decision with the **smallest set of records

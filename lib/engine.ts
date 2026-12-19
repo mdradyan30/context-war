@@ -71,7 +71,7 @@ function classify(doc: Doc): Classified {
 /* Requirement + fact extraction                                       */
 /* ------------------------------------------------------------------ */
 
-type FactKey = "cgpa" | "backlogs" | "attendance";
+type FactKey = "cgpa" | "backlogs" | "attendance" | "pct10" | "pct12" | "gradYear" | "pct";
 
 interface Requirement {
   key: FactKey;
@@ -93,8 +93,10 @@ export function extractRequirements(text: string): Requirement[] {
   const cgpa =
     num(t.match(/(?:cgpa|gpa)[^0-9]{0,40}?(?:at least|minimum|min\.?|>=|≥|above|of)?\s*(\d+(?:\.\d+)?)/)?.[1]) ??
     num(t.match(/(?:at least|minimum|min\.?|>=|≥)\s*(\d+(?:\.\d+)?)\s*(?:cgpa|gpa)/)?.[1]);
-  if (cgpa !== null && cgpa > 0 && cgpa <= 10)
-    reqs.push({ key: "cgpa", threshold: cgpa, label: `CGPA at least ${cgpa}` });
+  const cgpaWord = t.match(/(?:cgpa|gpa)[^0-9]{0,30}?\b(six|seven|eight|nine)\b/)?.[1];
+  const cgpaFinal = cgpa ?? (cgpaWord ? { six: 6, seven: 7, eight: 8, nine: 9 }[cgpaWord] ?? null : null);
+  if (cgpaFinal !== null && cgpaFinal > 0 && cgpaFinal <= 10)
+    reqs.push({ key: "cgpa", threshold: cgpaFinal, label: `CGPA at least ${cgpaFinal}` });
 
   if (/\b(zero|no|nil)\s+(active\s+)?backlogs?\b/.test(t) || /backlogs?\s*[:=]?\s*(zero|none|nil|0)\b/.test(t))
     reqs.push({ key: "backlogs", threshold: 0, label: "zero active backlogs" });
@@ -112,6 +114,31 @@ export function extractRequirements(text: string): Requirement[] {
   if (att !== null && att > 0 && att <= 100)
     reqs.push({ key: "attendance", threshold: att, label: `attendance at least ${att}%` });
 
+  for (const [key, cls] of [["pct10", "10"], ["pct12", "12"]] as const) {
+    const pct =
+      num(t.match(new RegExp(`(?:class|grade)\\s*${cls}[^0-9]{0,40}?(\\d+(?:\\.\\d+)?)\\s*%`))?.[1]) ??
+      num(t.match(new RegExp(`(\\d+(?:\\.\\d+)?)\\s*%[^.]{0,30}?(?:class|grade)\\s*${cls}`))?.[1]);
+    if (pct !== null && pct > 0 && pct <= 100)
+      reqs.push({ key, threshold: pct, label: `Class ${cls} at least ${pct}%` });
+  }
+
+  // Generic aggregate percentage — only when no Class 10/12 rule already
+  // covers the percentage, so the same number is never required twice.
+  if (!reqs.some((r) => r.key === "pct10" || r.key === "pct12")) {
+    const agg =
+      num(t.match(/(?:aggregate|overall|percentage|marks)[^0-9]{0,30}?(?:at least|minimum|min\.?|>=|≥|of)?\s*(\d+(?:\.\d+)?)\s*%/)?.[1]) ??
+      num(t.match(/(?:at least|minimum|min\.?|>=|≥)\s*(\d+(?:\.\d+)?)\s*%\s*(?:aggregate|overall|marks)/)?.[1]);
+    if (agg !== null && agg > 0 && agg <= 100)
+      reqs.push({ key: "pct", threshold: agg, label: `aggregate at least ${agg}%` });
+  }
+
+  const year = num(
+    t.match(/(?:graduat\w*|batch of|class of|passing out)[^0-9]{0,20}?(20\d{2})/)?.[1] ??
+      t.match(/(20\d{2})\s*(?:batch|graduat\w*)/)?.[1],
+  );
+  if (year !== null)
+    reqs.push({ key: "gradYear", threshold: year, label: `graduating in ${year}` });
+
   return reqs;
 }
 
@@ -119,8 +146,14 @@ export function extractRequirements(text: string): Requirement[] {
 function extractFact(text: string, key: FactKey): number | null {
   const t = text.toLowerCase();
   if (key === "cgpa") {
+    // "recorded as 7.6; corrected to 6.8" — the corrected value wins,
+    // not the first number after the word CGPA.
+    const corrected = num(
+      t.match(/(?:corrected|revised|amended|rectified)\s+to\s*(\d+(?:\.\d+)?)/)?.[1],
+    );
+    if (corrected !== null && corrected > 0 && corrected <= 10) return corrected;
     const v =
-      num(t.match(/(?:cgpa|gpa)\s*(?:is|of|:|=|stands at)?\s*(\d+(?:\.\d+)?)/)?.[1]) ??
+      num(t.match(/(?:cgpa|gpa)[^0-9]{0,30}?(\d+(?:\.\d+)?)/)?.[1]) ??
       num(t.match(/(\d+(?:\.\d+)?)\s*(?:cgpa|gpa)\b/)?.[1]);
     return v !== null && v > 0 && v <= 10 ? v : null;
   }
@@ -131,6 +164,26 @@ function extractFact(text: string, key: FactKey): number | null {
     if (n !== null) return n;
     if (/\b(active backlog|backlog in|has a backlog|one backlog)\b/.test(t)) return 1;
     return null;
+  }
+  if (key === "pct10" || key === "pct12") {
+    const cls = key === "pct10" ? "10" : "12";
+    const v =
+      num(t.match(new RegExp(`(?:class|grade)\\s*${cls}[^0-9]{0,40}?(\\d+(?:\\.\\d+)?)\\s*%`))?.[1]) ??
+      num(t.match(new RegExp(`(\\d+(?:\\.\\d+)?)\\s*%[^.]{0,30}?(?:class|grade)\\s*${cls}`))?.[1]);
+    return v !== null && v >= 0 && v <= 100 ? v : null;
+  }
+  if (key === "gradYear") {
+    const v = num(
+      t.match(/(?:graduat\w*|batch of|class of|passing out)[^0-9]{0,20}?(20\d{2})/)?.[1] ??
+        t.match(/(20\d{2})\s*(?:batch|graduat\w*)/)?.[1],
+    );
+    return v;
+  }
+  if (key === "pct") {
+    const v =
+      num(t.match(/(?:aggregate|overall|percentage|marks)[^0-9]{0,30}?(?:is|of|:|=)?\s*(\d+(?:\.\d+)?)\s*%/)?.[1]) ??
+      num(t.match(/(\d+(?:\.\d+)?)\s*%\s*(?:aggregate|overall|marks)/)?.[1]);
+    return v !== null && v >= 0 && v <= 100 ? v : null;
   }
   // attendance
   const v =
@@ -165,15 +218,145 @@ function resolveFact(docs: Classified[], req: Requirement): FactState {
     return { state: "conflict", docIds: top.map((c) => c.doc.id).slice(0, 3) };
 
   const { doc, value } = top[0];
-  const ok = req.key === "backlogs" ? value <= req.threshold : value >= req.threshold;
+  const ok = req.key === "backlogs" ? value <= req.threshold : req.key === "gradYear" ? value === req.threshold : value >= req.threshold;
   return ok
     ? { state: "satisfied", docId: doc.id, value }
     : { state: "violated", docId: doc.id, value };
 }
 
-export function deterministicVerdict(docs: Doc[]): Verdict | null {
-  const classified = docs.map(classify);
-  const finals = classified.filter((d) => d.kind === "final_policy");
+const BRANCHES: [string, RegExp][] = [
+  ["CSE", /\b(cse|computer science)\b/i],
+  ["IT", /(information technology|Information Technology|\bIT\b)/],
+  ["ECE", /\b(ece|electronics( and communication)?)\b/i],
+  ["EEE", /\b(eee|electrical( and electronics)?)\b/i],
+  ["ME", /\b(mechanical)\b/i],
+  ["CE", /\b(civil)\b/i],
+  ["AI", /\b(artificial intelligence|ai\/ml|data science)\b/i],
+];
+function branchesIn(text: string): string[] {
+  return BRANCHES.filter(([, re]) => re.test(text)).map(([k]) => k);
+}
+/** Allowed branches, only when the policy restricts them ("only X ..."). */
+function allowedBranches(policyText: string): string[] {
+  // Sentence-scoped: "Only CSE/IT students are eligible" and
+  // "CSE and IT students only" both restrict; an unrelated "only"
+  // elsewhere in the policy does not.
+  const sentences = policyText.split(/(?<=[.!?])\s+(?=[A-Z])/);
+  const found = new Set<string>();
+  for (const s of sentences) {
+    if (!/\bonly\b/i.test(s) || !/\b(branch|branches|students?|eligible)\b/i.test(s)) continue;
+    const inSentence = branchesIn(s);
+    // "Only these branches are eligible" — branches named elsewhere.
+    (inSentence.length ? inSentence : branchesIn(policyText)).forEach((b) => found.add(b));
+  }
+  return [...found];
+}
+
+/* ------------------------------------------------------------------ */
+/* Candidate / company scoping, dates, OR groups                       */
+/* ------------------------------------------------------------------ */
+
+const NAME_STOP = new Set(["does", "is", "the", "a", "an", "will", "can", "should", "what", "who"]);
+/** Candidate first name from the question ("Does Asha qualify…?"), if any. */
+function candidateName(question: string): string | null {
+  const m =
+    question.match(/\bdoes\s+([A-Z][a-z]+)\s+(?:qualify|meet|satisfy|pass)\b/i) ??
+    question.match(/\bis\s+([A-Z][a-z]+)\s+eligible\b/i) ??
+    question.match(/\b([A-Z][a-z]+)'s\s+eligibility\b/i);
+  if (!m || NAME_STOP.has(m[1].toLowerCase())) return null;
+  return m[1];
+}
+
+/** Explicit subject name of a record ("Official transcript: Rahim has…"). */
+function subjectName(text: string): string | null {
+  const m =
+    text.match(/:\s*([A-Z][a-z]+)(?:'s)?\s+(?:has|is|scored|applied|graduated|was)\b/) ??
+    text.match(/^([A-Z][a-z]+)\s+(?:has|is|scored)\b/) ??
+    text.match(/\b([A-Z][a-z]+)'s\s+(?:cgpa|gpa|attendance|backlog)/i);
+  return m ? m[1] : null;
+}
+
+/** True when a record is explicitly about someone other than the candidate. */
+function aboutOtherCandidate(doc: Classified, candidate: string | null): boolean {
+  if (!candidate || doc.kind === "final_policy" || doc.kind === "draft_policy") return false;
+  const subject = subjectName(doc.text);
+  if (!subject || subject.toLowerCase() === candidate.toLowerCase()) return false;
+  return !new RegExp(`\\b${candidate}\\b`, "i").test(doc.text);
+}
+
+/** Company named by a policy ("Final policy: Nexa requires…"), if any. */
+function companyOf(policyText: string): string | null {
+  const m =
+    policyText.match(/(?:policy[:\s]+)([A-Z][A-Za-z0-9&.-]*)\s+(?:requires|drive|eligibility)/) ??
+    policyText.match(/\b([A-Z][A-Za-z0-9&.-]*)\s+(?:requires|drive)\b/);
+  return m ? m[1] : null;
+}
+
+const MONTHS: Record<string, number> = {
+  january: 1, february: 2, march: 3, april: 4, may: 5, june: 6,
+  july: 7, august: 8, september: 9, october: 10, november: 11, december: 12,
+};
+interface SimpleDate { y: number | null; m: number; d: number }
+function parseDate(text: string): SimpleDate | null {
+  const t = text.toLowerCase();
+  let m = t.match(/\b(\d{1,2})(?:st|nd|rd|th)?\s+(january|february|march|april|may|june|july|august|september|october|november|december)(?:\s*,?\s*(\d{4}))?/);
+  if (m) return { d: +m[1], m: MONTHS[m[2]], y: m[3] ? +m[3] : null };
+  m = t.match(/\b(january|february|march|april|may|june|july|august|september|october|november|december)\s+(\d{1,2})(?:st|nd|rd|th)?(?:\s*,?\s*(\d{4}))?/);
+  if (m) return { m: MONTHS[m[1]], d: +m[2], y: m[3] ? +m[3] : null };
+  return null;
+}
+function dateAfter(a: SimpleDate, b: SimpleDate): boolean {
+  if (a.y !== null && b.y !== null && a.y !== b.y) return a.y > b.y;
+  return a.m !== b.m ? a.m > b.m : a.d > b.d;
+}
+
+/** Requirement keys joined by "or" in a policy clause ("CGPA … or attendance …"). */
+function orKeysIn(policyText: string): Set<FactKey> {
+  const keys = new Set<FactKey>();
+  const keyOf = (segment: string): FactKey[] => {
+    const t = segment.toLowerCase();
+    const found: FactKey[] = [];
+    if (/\b(cgpa|gpa)\b/.test(t)) found.push("cgpa");
+    if (/backlogs?\b/.test(t)) found.push("backlogs");
+    if (/attendance/.test(t)) found.push("attendance");
+    if (/(?:class|grade)\s*10\b/.test(t)) found.push("pct10");
+    if (/(?:class|grade)\s*12\b/.test(t)) found.push("pct12");
+    if (/\b(aggregate|overall|percentage)\b/.test(t)) found.push("pct");
+    return found;
+  };
+  for (const m of policyText.matchAll(/\bor\b/gi)) {
+    const idx = m.index ?? 0;
+    const before = policyText.slice(0, idx);
+    const leftStart = Math.max(before.lastIndexOf(","), before.lastIndexOf(";"),
+      before.lastIndexOf(". "), before.lastIndexOf(":"));
+    const after = policyText.slice(idx + 2);
+    const rightEnd = after.search(/[,;]|\.\s/);
+    const left = keyOf(before.slice(leftStart + 1));
+    const right = keyOf(rightEnd === -1 ? after : after.slice(0, rightEnd));
+    if (left.length && right.length) [...left, ...right].forEach((k) => keys.add(k));
+  }
+  return keys.size >= 2 ? keys : new Set();
+}
+
+export function deterministicVerdict(docs: Doc[], question = ""): Verdict | null {
+  const candidate = candidateName(question);
+  const classified = docs.map(classify)
+    .filter((d) => !aboutOtherCandidate(d, candidate));
+  let finals = classified.filter((d) => d.kind === "final_policy");
+  const superseding = finals.filter((d) =>
+    /\b(supersede[sd]?|replaces all|revised final|final revised)\b/i.test(d.text));
+  if (superseding.length === 1 && finals.length > 1) finals = superseding;
+  // Several companies' policies in one packet: keep only the company the
+  // question asks about, when every other policy names a different one.
+  if (finals.length > 1 && question) {
+    const asked = finals.filter((f) => {
+      const c = companyOf(f.text);
+      return c !== null && new RegExp(`\\b${c}\\b`, "i").test(question);
+    });
+    const othersNamed = finals.filter((f) => !asked.includes(f))
+      .every((f) => companyOf(f.text) !== null);
+    if (asked.length >= 1 && asked.length < finals.length && othersNamed) finals = asked;
+  }
   const drafts = classified.filter((d) => d.kind === "draft_policy");
 
   // No governing policy: a draft alone never decides a case.
@@ -213,8 +396,75 @@ export function deterministicVerdict(docs: Doc[]): Verdict | null {
     fact: resolveFact(classified, req),
   }));
 
+  // 0) Branch restriction, when the governing policy states one.
+  const allowed = [...new Set(finals.flatMap((f) => allowedBranches(f.text)))];
+  let branchEvidence: string[] = [];
+  if (allowed.length > 0) {
+    const policyId = finals.find((f) => allowedBranches(f.text).length > 0)!.id;
+    const records = classified.filter(
+      (d) => d.kind !== "final_policy" && d.kind !== "draft_policy" && d.kind !== "message");
+    const withBranch = records
+      .map((d) => ({ d, b: branchesIn(d.text) }))
+      .filter((x) => x.b.length > 0)
+      .sort((a, b) => b.d.authority - a.d.authority);
+    if (withBranch.length === 0) {
+      return {
+        decision: "insufficient_info",
+        evidence: unique([policyId, ...results.filter((r) => r.fact.state === "satisfied").map((r) => (r.fact as { docId: string }).docId)]).slice(0, 5),
+        explanation: `No authoritative record proves the student's branch (allowed: ${allowed.join(", ")}).`,
+        source: "deterministic",
+      };
+    }
+    const top = withBranch[0];
+    if (!top.b.some((b) => allowed.includes(b))) {
+      return {
+        decision: "ineligible",
+        evidence: unique([policyId, top.d.id]),
+        explanation: `Disqualifier proven: only ${allowed.join(", ")} branches are eligible, record shows ${top.b.join(", ")}.`,
+        source: "deterministic",
+      };
+    }
+    branchEvidence = [policyId, top.d.id];
+  }
+
+  // 0b) Deadline: applied late, or a backlog cleared only after the
+  // deadline the policy assesses eligibility at, is a disqualifier.
+  for (const policy of finals) {
+    const sentence = policy.text.split(/(?<=[.!?])\s+(?=[A-Z])/)
+      .find((s) => /\b(deadline|apply by|submitted by|as of)\b/i.test(s));
+    const deadline = sentence ? parseDate(sentence) : null;
+    if (!deadline) continue;
+    for (const doc of classified) {
+      if (doc.kind === "final_policy" || doc.kind === "draft_policy" || doc.kind === "message") continue;
+      const applied = doc.text.match(/\bapplied on\b[^.]*/i)?.[0] ??
+        doc.text.match(/\bapplication (?:submitted|filed) on\b[^.]*/i)?.[0];
+      const cleared = /backlog/i.test(doc.text)
+        ? doc.text.match(/\bcleared on\b[^.]*/i)?.[0] : undefined;
+      const when = applied ? parseDate(applied) : cleared ? parseDate(cleared) : null;
+      if (when && dateAfter(when, deadline)) {
+        return {
+          decision: "ineligible",
+          evidence: unique([policy.id, doc.id]),
+          explanation: applied
+            ? "Disqualifier proven: application submitted after the policy deadline."
+            : "Disqualifier proven: backlog was cleared only after the policy deadline.",
+          source: "deterministic",
+        };
+      }
+    }
+  }
+
+  // Requirements joined by "or" need only one satisfied member.
+  const orKeys = new Set<FactKey>();
+  finals.forEach((f) => orKeysIn(f.text).forEach((k) => orKeys.add(k)));
+  const orResults = results.filter((r) => orKeys.has(r.req.key));
+  const orSatisfied = orResults.some((r) => r.fact.state === "satisfied");
+  const effective = orSatisfied
+    ? results.filter((r) => !orKeys.has(r.req.key) || r === orResults.find((x) => x.fact.state === "satisfied"))
+    : results;
+
   // 1) A proven disqualifier is enough to rule the student out.
-  const violated = results.find((r) => r.fact.state === "violated");
+  const violated = effective.find((r) => r.fact.state === "violated" && !orKeys.has(r.req.key));
   if (violated && violated.fact.state === "violated") {
     return {
       decision: "ineligible",
@@ -223,9 +473,19 @@ export function deterministicVerdict(docs: Doc[]): Verdict | null {
       source: "deterministic",
     };
   }
+  if (!orSatisfied && orResults.length >= 2 &&
+      orResults.every((r) => r.fact.state === "violated")) {
+    return {
+      decision: "ineligible",
+      evidence: unique([orResults[0].policyId,
+        ...orResults.map((r) => (r.fact as { docId: string }).docId)]).slice(0, 5),
+      explanation: `Disqualifier proven: none of the alternatives met (${orResults.map((r) => r.req.label).join(" or ")}).`,
+      source: "deterministic",
+    };
+  }
 
   // 2) Conflicting records of equal authority → insufficient_info.
-  const conflict = results.find((r) => r.fact.state === "conflict");
+  const conflict = effective.find((r) => r.fact.state === "conflict");
   if (conflict && conflict.fact.state === "conflict") {
     return {
       decision: "insufficient_info",
@@ -236,14 +496,14 @@ export function deterministicVerdict(docs: Doc[]): Verdict | null {
   }
 
   // 3) Missing evidence → insufficient_info.
-  const missing = results.filter((r) => r.fact.state === "missing");
+  const missing = effective.filter((r) => r.fact.state === "missing");
   if (missing.length > 0) {
-    const satisfiedIds = results
+    const satisfiedIds = effective
       .filter((r) => r.fact.state === "satisfied")
       .map((r) => (r.fact as { docId: string }).docId);
     return {
       decision: "insufficient_info",
-      evidence: unique([results[0].policyId, ...satisfiedIds]).slice(0, 5),
+      evidence: unique([effective[0].policyId, ...satisfiedIds]).slice(0, 5),
       explanation: `No authoritative record proves: ${missing.map((m) => m.req.label).join("; ")}.`,
       source: "deterministic",
     };
@@ -251,13 +511,14 @@ export function deterministicVerdict(docs: Doc[]): Verdict | null {
 
   // 4) Every requirement proven → eligible, one citation per requirement.
   const evidence = unique([
-    ...results.map((r) => r.policyId),
-    ...results.map((r) => (r.fact as { docId: string }).docId),
+    ...branchEvidence,
+    ...effective.map((r) => r.policyId),
+    ...effective.map((r) => (r.fact as { docId: string }).docId),
   ]).slice(0, 5);
   return {
     decision: "eligible",
     evidence,
-    explanation: `All requirements proven: ${results.map((r) => r.req.label).join("; ")}.`,
+    explanation: `All requirements proven: ${effective.map((r) => r.req.label).join("; ")}.`,
     source: "deterministic",
   };
 }
@@ -300,13 +561,13 @@ export function validate(raw: unknown, docs: Doc[]): Verdict | null {
  * Evidence points reward the smallest correct set, so every
  * unnecessary citation costs score.
  */
-export function minimize(verdict: Verdict, docs: Doc[]): Verdict {
+export function minimize(verdict: Verdict, docs: Doc[], question = ""): Verdict {
   let evidence = [...verdict.evidence];
   for (const id of [...evidence]) {
     if (evidence.length <= 1) break;
     const rest = evidence.filter((e) => e !== id);
     const subset = docs.filter((d) => rest.includes(d.id));
-    const recheck = deterministicVerdict(subset);
+    const recheck = deterministicVerdict(subset, question);
     if (recheck && recheck.decision === verdict.decision) evidence = rest;
   }
   return { ...verdict, evidence };
@@ -369,7 +630,7 @@ Reply with ONLY strict JSON, no markdown:
 /* ------------------------------------------------------------------ */
 
 export async function decide(question: string, docs: Doc[]): Promise<Verdict> {
-  const deterministic = deterministicVerdict(docs);
+  const deterministic = deterministicVerdict(docs, question);
 
   // Confident deterministic answers (eligible / ineligible / true
   // conflict) stand on their own — they already cite a minimal set.
@@ -380,7 +641,7 @@ export async function decide(question: string, docs: Doc[]): Promise<Verdict> {
 
   // Otherwise the packet may use wording the parser missed: ask the LLM.
   const llm = await llmVerdict(question, docs);
-  if (llm) return minimize(llm, docs);
+  if (llm) return minimize(llm, docs, question);
 
   if (deterministic) return deterministic;
 

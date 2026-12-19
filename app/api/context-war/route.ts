@@ -19,6 +19,7 @@ export async function POST(req: NextRequest) {
   let body: Record<string, unknown>;
   try {
     body = (await req.json()) as Record<string, unknown>;
+    if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("bad body");
   } catch {
     return NextResponse.json(
       { decision: "insufficient_info", evidence: [] },
@@ -61,7 +62,7 @@ function parseDocuments(body: Record<string, unknown>): Doc[] {
   const docs: Doc[] = [];
 
   const push = (id: unknown, text: unknown) => {
-    const i = str(id);
+    const i = typeof id === "number" ? String(id) : str(id);
     const t = str(text);
     if (i && t && !docs.some((d) => d.id === i)) docs.push({ id: i, text: t });
   };
