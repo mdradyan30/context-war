@@ -581,7 +581,7 @@ async function llmVerdict(question: string, docs: Doc[]): Promise<Verdict | null
   const key = process.env.LLM_API_KEY;
   if (!key) return null;
   const base = (process.env.LLM_BASE_URL || "https://api.openai.com/v1").replace(/\/$/, "");
-  const model = process.env.LLM_MODEL || "gpt-4o-mini";
+  const primaryModel = process.env.LLM_MODEL || "gpt-4o-mini";
 
   const packet = docs.map((d) => `[${d.id}] ${d.text}`).join("\n");
   const prompt = `You are the placement-office agent in "Context War".
@@ -601,28 +601,78 @@ Rules:
 Reply with ONLY strict JSON, no markdown:
 {"decision":"eligible"|"ineligible"|"insufficient_info","evidence":["D1"],"explanation":"one short sentence"}`;
 
-  try {
-    const res = await fetch(`${base}/chat/completions`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
-      body: JSON.stringify({
-        model,
-        temperature: 0,
-        response_format: { type: "json_object" },
-        messages: [{ role: "user", content: prompt }],
-      }),
-      signal: AbortSignal.timeout(25_000),
-    });
-    if (!res.ok) return null;
-    const data = (await res.json()) as {
-      choices?: { message?: { content?: string } }[];
-    };
-    const content = data.choices?.[0]?.message?.content;
-    if (!content) return null;
-    return validate(JSON.parse(content), docs);
-  } catch {
-    return null;
+  // Some OpenAI-compatible providers (e.g. Gemini) reject
+  // response_format, wrap JSON in code fences, or don't serve the
+  // configured model name. Try progressively simpler variants so a
+  // rescue call fails only when the provider is truly unreachable.
+  const models = [primaryModel];
+  if (base.includes("googleapis")) {
+    for (const m of ["gemini-2.0-flash", "gemini-1.5-flash"])
+      if (!models.includes(m)) models.push(m);
   }
+
+  const parseContent = (content: string): Verdict | null => {
+    const cleaned = content
+      .replace(/```(?:json)?/gi, "")
+      .trim();
+    const candidates = [cleaned];
+    const block = cleaned.match(/\{[\s\S]*\}/);
+    if (block && block[0] !== cleaned) candidates.push(block[0]);
+    for (const c of candidates) {
+      try {
+        const v = validate(JSON.parse(c), docs);
+        if (v) return v;
+      } catch {
+        /* try next candidate */
+      }
+    }
+    return null;
+  };
+
+  const attempt = async (
+    model: string,
+    useJsonFormat: boolean,
+  ): Promise<{ verdict: Verdict | null; status: number }> => {
+    try {
+      const res = await fetch(`${base}/chat/completions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+        body: JSON.stringify({
+          model,
+          temperature: 0,
+          ...(useJsonFormat ? { response_format: { type: "json_object" } } : {}),
+          messages: [{ role: "user", content: prompt }],
+        }),
+        signal: AbortSignal.timeout(12_000),
+      });
+      if (!res.ok) {
+        console.error(`llmVerdict: provider returned ${res.status} for model ${model}`);
+        return { verdict: null, status: res.status };
+      }
+      const data = (await res.json()) as {
+        choices?: { message?: { content?: string } }[];
+      };
+      const content = data.choices?.[0]?.message?.content;
+      if (!content) return { verdict: null, status: res.status };
+      return { verdict: parseContent(content), status: res.status };
+    } catch {
+      return { verdict: null, status: 0 };
+    }
+  };
+
+  for (const model of models) {
+    const first = await attempt(model, true);
+    if (first.verdict) return first.verdict;
+    // Retry without response_format unless the model itself is missing
+    // (404) — then move straight to the next fallback model.
+    if (first.status !== 404) {
+      const second = await attempt(model, false);
+      if (second.verdict) return second.verdict;
+      if (second.status !== 404 && model === primaryModel && models.length === 1)
+        return null;
+    }
+  }
+  return null;
 }
 
 /* ------------------------------------------------------------------ */
