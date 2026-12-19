@@ -107,7 +107,7 @@ npm run dev     # http://localhost:3000
    (key from Google AI Studio), set exactly:
    - `LLM_API_KEY` — your Gemini API key (never commit it)
    - `LLM_BASE_URL` — `https://generativelanguage.googleapis.com/v1beta/openai/`
-   - `LLM_MODEL` — `gemini-2.5-flash`
+   - `LLM_MODEL` — `gemini-3.8-flash`
    (Defaults without these: OpenAI base URL, `gpt-4o-mini`, and the
    rescue path stays off until a key is present. If the key or its
    free-tier quota runs out, the deterministic engine answers alone —

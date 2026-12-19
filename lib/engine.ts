@@ -580,8 +580,17 @@ export function minimize(verdict: Verdict, docs: Doc[], question = ""): Verdict 
 async function llmVerdict(question: string, docs: Doc[]): Promise<Verdict | null> {
   const key = process.env.LLM_API_KEY;
   if (!key) return null;
-  const base = (process.env.LLM_BASE_URL || "https://api.openai.com/v1").replace(/\/$/, "");
-  const primaryModel = process.env.LLM_MODEL || "gpt-4o-mini";
+  let base = (process.env.LLM_BASE_URL || "https://api.openai.com/v1")
+    .trim()
+    .replace(/\/+$/, "")
+    .replace(/\/chat\/completions$/, "");
+  // Gemini's OpenAI-compatible layer lives under /v1beta/openai; a base
+  // URL missing that segment 404s every model, so repair it here rather
+  // than depending on the env value being typed perfectly.
+  if (base.includes("generativelanguage.googleapis.com") && !base.endsWith("/openai")) {
+    base = base.replace(/\/v1beta$/, "") + "/v1beta/openai";
+  }
+  const primaryModel = (process.env.LLM_MODEL || "gpt-4o-mini").trim();
 
   const packet = docs.map((d) => `[${d.id}] ${d.text}`).join("\n");
   const prompt = `You are the placement-office agent in "Context War".
@@ -607,7 +616,9 @@ Reply with ONLY strict JSON, no markdown:
   // rescue call fails only when the provider is truly unreachable.
   const models = [primaryModel];
   if (base.includes("googleapis")) {
-    for (const m of ["gemini-2.0-flash", "gemini-1.5-flash"])
+    // Current Flash IDs (verified against the key's model list,
+    // 2026-12-19); the 1.5/2.0 IDs 404 as retired.
+    for (const m of ["gemini-3.8-flash", "gemini-flash-latest", "gemini-3.5-flash"])
       if (!models.includes(m)) models.push(m);
   }
 
