@@ -44,12 +44,48 @@ export async function POST(req: NextRequest) {
       evidence: verdict.evidence,
       explanation: verdict.explanation,
       source: verdict.source,
+      notes: explainNotes(docs, verdict.evidence),
     });
   }
   return NextResponse.json({
     decision: verdict.decision,
     evidence: verdict.evidence,
   });
+}
+
+/**
+ * Human-readable notes for the demo page (explain mode only): which
+ * records were set aside and why. Purely presentational — the decision
+ * itself comes from the engine and is not affected by this.
+ */
+function explainNotes(docs: Doc[], evidence: string[]): string[] {
+  const notes: string[] = [];
+  const cited = new Set(evidence);
+  const hasFinalPolicy = docs.some((d) => /final policy/i.test(d.text));
+  const superseding = docs.find((d) => /supersed|revised final policy/i.test(d.text));
+
+  for (const d of docs) {
+    const t = d.text;
+    if (/draft policy/i.test(t) && hasFinalPolicy) {
+      notes.push(`${d.id} set aside: a draft policy — the final policy replaces it.`);
+    } else if (superseding && d.id !== superseding.id && /final policy/i.test(t)) {
+      notes.push(`${d.id} set aside: superseded by the revised final policy (${superseding.id}).`);
+    } else if (/\b(message|claim|friend|classmate|rumou?r|heard that)\b/i.test(t) && !cited.has(d.id)) {
+      notes.push(`${d.id} ignored: a message/claim — records outrank claims, however confident.`);
+    } else if (/correction/i.test(t) && cited.has(d.id)) {
+      notes.push(`${d.id} applied: an official correction replaces the earlier record.`);
+    }
+  }
+
+  const unneeded = docs
+    .filter((d) => !cited.has(d.id) && !notes.some((n) => n.startsWith(`${d.id} `)))
+    .map((d) => d.id);
+  if (unneeded.length > 0) {
+    notes.push(
+      `${unneeded.join(", ")} not cited: not needed for the smallest proof.`,
+    );
+  }
+  return notes;
 }
 
 function str(v: unknown): string | null {

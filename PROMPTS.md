@@ -113,6 +113,24 @@ scoping, "corrected to X" values); 12/12 stress cases and 13/13
 audit cases pass, original 9/9 tests and the demo verdict
 (`eligible`, `["D1","D3","D5"]`) unchanged.
 
+## 10. Polish round — completeness features (19 Dec)
+
+> "Make it feel complete without touching the decision logic: more
+> labelled demo samples (branch restriction, superseding policy,
+> conflicting records), a clearer 'why this decision' panel showing
+> which records were set aside and why, a health endpoint, favicon
+> and social-preview metadata, CI running the tests on every push
+> with a README badge, and documented Gemini free-tier env values
+> for the LLM rescue path. Default API response must stay exactly
+> {decision, evidence}."
+
+Outcome: 7 labelled samples; explain-mode `notes` (draft/superseded/
+message set-asides) shown in the demo; `GET /api/health`; SVG
+favicon + OpenGraph/Twitter metadata; GitHub Actions workflow
+(tests + audit cases + build) with README badge; Gemini env values
+documented. Engine logic untouched; 9/9 tests, 13/13 audit cases and
+the demo verdict unchanged.
+
 ## Notes
 
 - No API keys or personal data were given to any AI tool or

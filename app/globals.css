@@ -78,3 +78,9 @@ button:disabled { opacity: .55; cursor: wait; }
 footer { margin-top: 30px; color: var(--muted); font-size: 13.5px; line-height: 1.6; }
 code { background: #0d1430; border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px; font-size: 13px; }
 .empty { color: var(--muted); line-height: 1.55; }
+.expect { color: var(--accent); font-weight: 500; }
+.why { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 12px; }
+.why h3 { margin: 0 0 6px; font-size: 14px; letter-spacing: .02em; }
+.why .explain { margin: 0; }
+.notes { margin: 10px 0 0; padding-left: 18px; color: var(--muted); font-size: 13.5px; line-height: 1.55; display: grid; gap: 4px; }
+.source { color: var(--muted); font-size: 12.5px; margin: 10px 0 0; }

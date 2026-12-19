@@ -1,5 +1,7 @@
 # Context War — Placement Eligibility Agent
 
+[![tests](https://github.com/mdradyan30/context-war/actions/workflows/test.yml/badge.svg)](https://github.com/mdradyan30/context-war/actions/workflows/test.yml)
+
 **KLYMB.AI Vibe Code Hackathon 2026 · Problem 1 · Solo entry by Md Radyan**
 
 **Live demo:** https://context-war-mdradyan30-4922s-projects.vercel.app
@@ -66,22 +68,32 @@ Response:
 `evidence` holds 1–5 distinct document IDs from the packet.
 Field-name variants (`caseId`, `records`, `content`, …) are accepted,
 and passing `"explain": true` additionally returns `case_id`, a
-one-line `explanation`, and which engine path answered (used by the
-demo page; omitted by default to match the spec exactly).
+one-line `explanation`, which engine path answered, and `notes`
+explaining which records were set aside and why (used by the demo
+page; omitted by default to match the spec exactly).
+
+`GET /api/health` returns
+`{"status":"ok","service":"context-war","timestamp":"…"}` for
+liveness checks.
 
 ## Demo page
 
 The home page is a working demo: paste a packet (one record per line,
-`ID | text`), run it, and the verdict, cited records and deciding rule
-are shown, with cited records highlighted. Four sample cases are
-built in: the demo case, a correction, a proven disqualifier, and
-missing evidence.
+`ID | text`), run it, and the verdict, cited records and a "why this
+decision" panel are shown — the deciding rule, which records were set
+aside (draft, superseded policy, message/claim) and why, and which
+engine path answered. Cited records are highlighted in the packet.
+Seven labelled sample cases are built in, each showing its expected
+verdict: the demo case, a correction, a proven disqualifier, missing
+evidence, a branch restriction, a superseding policy, and conflicting
+records of equal authority.
 
 ## Run locally
 
 ```bash
 npm install
 npm test        # 9 self-test cases, deterministic path, no key needed
+npm run test:audit  # 13 adversarial audit cases
 npm run dev     # http://localhost:3000
 ```
 
@@ -91,11 +103,16 @@ npm run dev     # http://localhost:3000
 2. Import it in Vercel — framework preset **Next.js**, no build
    settings to change.
 3. Optional environment variables (Project → Settings → Environment
-   Variables) to enable the LLM rescue path:
-   - `LLM_API_KEY` — your provider key (never commit it)
-   - `LLM_BASE_URL` — OpenAI-compatible base URL
-     (default `https://api.openai.com/v1`)
-   - `LLM_MODEL` — model name (default `gpt-4o-mini`)
+   Variables) to enable the LLM rescue path — any OpenAI-compatible
+   chat-completions endpoint works. For Google Gemini's free tier
+   (key from Google AI Studio), set exactly:
+   - `LLM_API_KEY` — your Gemini API key (never commit it)
+   - `LLM_BASE_URL` — `https://generativelanguage.googleapis.com/v1beta/openai/`
+   - `LLM_MODEL` — `gemini-2.5-flash`
+   (Defaults without these: OpenAI base URL, `gpt-4o-mini`, and the
+   rescue path stays off until a key is present. If the key or its
+   free-tier quota runs out, the deterministic engine answers alone —
+   the API never breaks.)
 4. Deploy, then verify:
    `curl -X POST https://<your-app>.vercel.app/api/context-war -H 'Content-Type: application/json' -d '{"case_id":"demo-1","question":"Does Asha qualify?","documents":[{"id":"D1","text":"Final policy: Nexa requires a CGPA of at least 7.0 and zero active backlogs."},{"id":"D3","text":"Official transcript: Asha has a CGPA of 7.2."},{"id":"D5","text":"Official record: Asha has no active backlogs."}]}'`
    → `{"decision":"eligible","evidence":["D1","D3","D5"]}`
@@ -105,7 +122,8 @@ engine — the LLM only widens the range of phrasings it can read.
 
 ## Tests
 
-`npm test` runs nine cases covering: the official demo case, an
+CI (`.github/workflows/test.yml`) runs the tests, the audit cases
+and a production build on every push. `npm test` runs nine cases covering: the official demo case, an
 official correction overriding an earlier record, a proven
 disqualifier, missing evidence, equal-authority conflict, a misleading
 message, a single changed fact flipping the answer (7.0 vs 6.9), and

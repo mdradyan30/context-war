@@ -1,1 +1,24 @@
-{"dependencies":{"next":"^15.1.0","react":"^19.0.0","react-dom":"^19.0.0"},"description":"Context War — placement eligibility agent that cites the smallest proof set (KLYMB.AI Vibe Code Hackathon, Problem 1)","devDependencies":{"@types/node":"^22.0.0","@types/react":"^19.0.0","tsx":"^4.19.0","typescript":"^5.7.0"},"name":"context-war","private":true,"scripts":{"build":"next build","dev":"next dev","start":"next start","test":"tsx tests/run-tests.mts"},"version":"1.0.0"}
+{
+  "dependencies": {
+    "next": "^15.1.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "description": "Context War \u2014 placement eligibility agent that cites the smallest proof set (KLYMB.AI Vibe Code Hackathon, Problem 1)",
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.7.0"
+  },
+  "name": "context-war",
+  "private": true,
+  "scripts": {
+    "build": "next build",
+    "dev": "next dev",
+    "start": "next start",
+    "test": "tsx tests/run-tests.mts",
+    "test:audit": "tsx tests/audit-cases.mts"
+  },
+  "version": "1.0.0"
+}

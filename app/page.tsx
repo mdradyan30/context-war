@@ -8,11 +8,12 @@ interface Result {
   evidence: string[];
   explanation: string;
   source: string;
+  notes?: string[];
 }
 
-const SAMPLES: { name: string; question: string; packet: string }[] = [
+const SAMPLES: { name: string; expect: string; question: string; packet: string }[] = [
   {
-    name: "Demo case",
+    name: "Demo case", expect: "eligible",
     question: "Does Asha qualify for the Nexa drive?",
     packet: [
       "D1 | Final policy: Nexa requires a CGPA of at least 7.0 and zero active backlogs.",
@@ -24,7 +25,7 @@ const SAMPLES: { name: string; question: string; packet: string }[] = [
     ].join("\n"),
   },
   {
-    name: "Correction wins",
+    name: "Correction wins", expect: "eligible",
     question: "Does Rahim qualify for the Nexa drive?",
     packet: [
       "D1 | Final policy: Nexa requires a CGPA of at least 7.0 and zero active backlogs.",
@@ -34,7 +35,7 @@ const SAMPLES: { name: string; question: string; packet: string }[] = [
     ].join("\n"),
   },
   {
-    name: "Proven disqualifier",
+    name: "Proven disqualifier", expect: "ineligible",
     question: "Does Meera qualify for the Nexa drive?",
     packet: [
       "D1 | Final policy: Nexa requires a CGPA of at least 7.0 and zero active backlogs.",
@@ -44,12 +45,45 @@ const SAMPLES: { name: string; question: string; packet: string }[] = [
     ].join("\n"),
   },
   {
-    name: "Missing evidence",
+    name: "Missing evidence", expect: "insufficient info",
     question: "Does Tanvir qualify for the Nexa drive?",
     packet: [
       "D1 | Final policy: Nexa requires a CGPA of at least 7.0 and zero active backlogs.",
       "D2 | Official transcript: Tanvir has a CGPA of 7.9.",
       "D3 | Library notice: books are due on Monday.",
+    ].join("\n"),
+  },
+  {
+    name: "Branch restriction",
+    expect: "ineligible",
+    question: "Does Arif qualify for the Nexa drive?",
+    packet: [
+      "D1 | Final policy: Nexa requires a CGPA of at least 7.0 and zero active backlogs. CSE and IT students only.",
+      "D2 | Official transcript: Arif has a CGPA of 8.4.",
+      "D3 | Official record: Arif has no active backlogs.",
+      "D4 | Official record: Arif is in the Mechanical branch.",
+    ].join("\n"),
+  },
+  {
+    name: "Superseding policy",
+    expect: "eligible",
+    question: "Does Sana qualify for the Nexa drive?",
+    packet: [
+      "D1 | Final policy: Nexa requires a CGPA of at least 7.5 and zero active backlogs.",
+      "D2 | Revised final policy: this policy supersedes the earlier final policy. Nexa requires a CGPA of at least 7.0 and zero active backlogs.",
+      "D3 | Official transcript: Sana has a CGPA of 7.2.",
+      "D4 | Official record: Sana has no active backlogs.",
+    ].join("\n"),
+  },
+  {
+    name: "Conflicting records",
+    expect: "insufficient info",
+    question: "Does Imran qualify for the Nexa drive?",
+    packet: [
+      "D1 | Final policy: Nexa requires a CGPA of at least 7.0 and zero active backlogs.",
+      "D2 | Official transcript: Imran has a CGPA of 7.8.",
+      "D3 | Official transcript: Imran has a CGPA of 6.8.",
+      "D4 | Official record: Imran has no active backlogs.",
     ].join("\n"),
   },
 ];
@@ -128,7 +162,7 @@ export default function Home() {
                   setResult(null);
                 }}
               >
-                {s.name}
+                {s.name} <span className="expect">→ {s.expect}</span>
               </button>
             ))}
           </div>
@@ -153,7 +187,25 @@ export default function Home() {
                   <span className="chip" key={id}>{id}</span>
                 ))}
               </div>
-              <p className="explain">{result.explanation}</p>
+              <div className="why">
+                <h3>Why this decision</h3>
+                <p className="explain">{result.explanation}</p>
+                {result.notes && result.notes.length > 0 && (
+                  <ul className="notes">
+                    {result.notes.map((n) => (
+                      <li key={n}>{n}</li>
+                    ))}
+                  </ul>
+                )}
+                <p className="source">
+                  Decided by:{" "}
+                  {result.source === "llm"
+                    ? "LLM rescue (validator-checked)"
+                    : result.source === "fallback"
+                      ? "safe fallback"
+                      : "deterministic rule engine"}
+                </p>
+              </div>
             </>
           )}
           <ul className="doclist">
