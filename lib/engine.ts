@@ -640,10 +640,16 @@ Reply with ONLY strict JSON, no markdown:
     return null;
   };
 
+  // Hard budget: the whole rescue must finish within 1 second, so a
+  // slow or overloaded provider can never delay the answer.
+  const deadline = Date.now() + 1_000;
+
   const attempt = async (
     model: string,
     useJsonFormat: boolean,
   ): Promise<{ verdict: Verdict | null; status: number }> => {
+    const remaining = deadline - Date.now();
+    if (remaining <= 50) return { verdict: null, status: 0 };
     try {
       const res = await fetch(`${base}/chat/completions`, {
         method: "POST",
@@ -654,7 +660,7 @@ Reply with ONLY strict JSON, no markdown:
           ...(useJsonFormat ? { response_format: { type: "json_object" } } : {}),
           messages: [{ role: "user", content: prompt }],
         }),
-        signal: AbortSignal.timeout(12_000),
+        signal: AbortSignal.timeout(remaining),
       });
       if (!res.ok) {
         console.error(`llmVerdict: provider returned ${res.status} for model ${model}`);
@@ -672,6 +678,7 @@ Reply with ONLY strict JSON, no markdown:
   };
 
   for (const model of models) {
+    if (Date.now() >= deadline) break;
     const first = await attempt(model, true);
     if (first.verdict) return first.verdict;
     // Retry without response_format unless the model itself is missing
