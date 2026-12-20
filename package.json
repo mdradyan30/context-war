@@ -18,7 +18,8 @@
     "dev": "next dev",
     "start": "next start",
     "test": "tsx tests/run-tests.mts",
-    "test:audit": "tsx tests/audit-cases.mts"
+    "test:audit": "tsx tests/audit-cases.mts",
+    "test:fix-preview": "tsx tests/fix-preview-cases.mts"
   },
   "version": "1.0.0"
 }

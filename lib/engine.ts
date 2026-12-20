@@ -56,6 +56,16 @@ function classify(doc: Doc): Classified {
   // A message/claim is never a policy, even if it quotes numbers.
   if (RE.message.test(t) && !RE.official.test(t) && !/\bpolicy\b/i.test(t))
     return { ...doc, kind: "message", authority: 0 };
+  // A draft/proposed correction ("Draft correction (not final, for
+  // discussion): …") never overrides an official record. Classifying
+  // it with drafts keeps it out of fact resolution entirely, while a
+  // genuine official correction (which merely mentions a draft entry)
+  // still wins below.
+  if (
+    /\b(draft|proposed|tentative|preliminary)\s+correction\b/i.test(t) ||
+    /\bcorrection\b[^.]{0,40}\b(not final|for discussion)\b/i.test(t)
+  )
+    return { ...doc, kind: "draft_policy", authority: 1 };
   const looksPolicy =
     /\b(policy|requires?|criteria|minimum|at least|cut-?off)\b/i.test(t) &&
     extractRequirements(t).length > 0;
@@ -78,6 +88,9 @@ interface Requirement {
   /** cgpa/attendance: minimum allowed. backlogs: maximum allowed. */
   threshold: number;
   label: string;
+  /** True for "CGPA above 7.0" / "> 7.0": exactly at threshold fails.
+   *  "at least 7.0", "7.0 or above" and "≥ 7.0" are not strict. */
+  strict?: boolean;
 }
 
 function num(s: string | undefined): number | null {
@@ -95,8 +108,22 @@ export function extractRequirements(text: string): Requirement[] {
     num(t.match(/(?:at least|minimum|min\.?|>=|≥)\s*(\d+(?:\.\d+)?)\s*(?:cgpa|gpa)/)?.[1]);
   const cgpaWord = t.match(/(?:cgpa|gpa)[^0-9]{0,30}?\b(six|seven|eight|nine)\b/)?.[1];
   const cgpaFinal = cgpa ?? (cgpaWord ? { six: 6, seven: 7, eight: 8, nine: 9 }[cgpaWord] ?? null : null);
-  if (cgpaFinal !== null && cgpaFinal > 0 && cgpaFinal <= 10)
-    reqs.push({ key: "cgpa", threshold: cgpaFinal, label: `CGPA at least ${cgpaFinal}` });
+  if (cgpaFinal !== null && cgpaFinal > 0 && cgpaFinal <= 10) {
+    // Strict only when the comparator precedes the number ("above
+    // 7.0", "> 7.0"); "7.0 or above" / "at least 7.0" stay inclusive.
+    const strictAt = num(
+      t.match(/(?:cgpa|gpa)[^0-9]{0,30}?\b(?:above|more than|greater than|over|exceeds?|exceeding)\s*(\d+(?:\.\d+)?)/)?.[1] ??
+        t.match(/(?:cgpa|gpa)\s*>\s*(\d+(?:\.\d+)?)/)?.[1] ??
+        t.match(/\b(?:above|more than|greater than)\s*(\d+(?:\.\d+)?)\s*(?:cgpa|gpa)\b/)?.[1],
+    );
+    const strict = strictAt !== null && strictAt === cgpaFinal;
+    reqs.push({
+      key: "cgpa",
+      threshold: cgpaFinal,
+      label: strict ? `CGPA above ${cgpaFinal}` : `CGPA at least ${cgpaFinal}`,
+      strict,
+    });
+  }
 
   if (/\b(zero|no|nil)\s+(active\s+)?backlogs?\b/.test(t) || /backlogs?\s*[:=]?\s*(zero|none|nil|0)\b/.test(t))
     reqs.push({ key: "backlogs", threshold: 0, label: "zero active backlogs" });
@@ -158,12 +185,23 @@ function extractFact(text: string, key: FactKey): number | null {
     return v !== null && v > 0 && v <= 10 ? v : null;
   }
   if (key === "backlogs") {
-    if (/\b(no|zero|nil)\s+(active\s+)?backlogs?\b/.test(t)) return 0;
-    if (/backlogs?\s*[:=]\s*(none|nil|zero|0)\b/.test(t)) return 0;
-    const n = num(t.match(/(\d+)\s+active\s+backlogs?/)?.[1]);
-    if (n !== null) return n;
-    if (/\b(active backlog|backlog in|has a backlog|one backlog)\b/.test(t)) return 1;
-    return null;
+    // Collect every explicit mention and let the LAST one win: the
+    // current state is stated last ("had no active backlogs
+    // originally, but now has 1 active backlog" → 1; "had 1 active
+    // backlog, cleared …; now has no active backlogs" → 0).
+    // "no backlog was cleared" is not "no backlogs" and is ignored.
+    const mentions: { index: number; value: number }[] = [];
+    const collect = (re: RegExp, value: (m: RegExpMatchArray) => number) => {
+      for (const m of t.matchAll(re)) mentions.push({ index: m.index ?? 0, value: value(m) });
+    };
+    collect(/\b(no|zero|nil)\s+(active\s+)?backlogs?\b(?!\s+(?:was|were|has been|have been)?\s*(?:cleared|removed)\b)/g, () => 0);
+    collect(/backlogs?\s*[:=]\s*(none|nil|zero|\d+)\b/g, (m) =>
+      /^\d+$/.test(m[1]) ? parseInt(m[1], 10) : 0);
+    collect(/(\d+)\s+active\s+backlogs?\b/g, (m) => parseInt(m[1], 10));
+    collect(/\b(active backlog|backlog in|has a backlog|one backlog)\b/g, () => 1);
+    if (mentions.length === 0) return null;
+    mentions.sort((a, b) => a.index - b.index);
+    return mentions[mentions.length - 1].value;
   }
   if (key === "pct10" || key === "pct12") {
     const cls = key === "pct10" ? "10" : "12";
@@ -185,11 +223,22 @@ function extractFact(text: string, key: FactKey): number | null {
       num(t.match(/(\d+(?:\.\d+)?)\s*%\s*(?:aggregate|overall|marks)/)?.[1]);
     return v !== null && v >= 0 && v <= 100 ? v : null;
   }
-  // attendance
-  const v =
-    num(t.match(/attendance\s*(?:is|of|:|=)?\s*(\d+(?:\.\d+)?)\s*%/)?.[1]) ??
-    num(t.match(/(\d+(?:\.\d+)?)\s*%\s*attendance/)?.[1]);
-  return v !== null && v >= 0 && v <= 100 ? v : null;
+  // attendance — only class/general attendance counts. A workshop /
+  // seminar / training attendance figure must not satisfy a class
+  // attendance rule, so mentions in those contexts are skipped; if
+  // that is the only figure, the fact is missing, not satisfied.
+  const nonClass = /\b(workshop|seminar|training|webinar|conference|event|internship|club|sports)\b/;
+  for (const m of t.matchAll(/([a-z ]{0,30}?)\battendance\b([^0-9%]{0,30}?)(\d+(?:\.\d+)?)\s*%/g)) {
+    if (nonClass.test(m[1]) || nonClass.test(m[2])) continue;
+    const v = num(m[3]);
+    if (v !== null && v >= 0 && v <= 100) return v;
+  }
+  for (const m of t.matchAll(/(\d+(?:\.\d+)?)\s*%\s*([a-z ]{0,20}?)\battendance\b/g)) {
+    if (nonClass.test(m[2])) continue;
+    const v = num(m[1]);
+    if (v !== null && v >= 0 && v <= 100) return v;
+  }
+  return null;
 }
 
 /* ------------------------------------------------------------------ */
@@ -218,7 +267,10 @@ function resolveFact(docs: Classified[], req: Requirement): FactState {
     return { state: "conflict", docIds: top.map((c) => c.doc.id).slice(0, 3) };
 
   const { doc, value } = top[0];
-  const ok = req.key === "backlogs" ? value <= req.threshold : req.key === "gradYear" ? value === req.threshold : value >= req.threshold;
+  const ok = req.key === "backlogs" ? value <= req.threshold
+    : req.key === "gradYear" ? value === req.threshold
+    : req.strict ? value > req.threshold
+    : value >= req.threshold;
   return ok
     ? { state: "satisfied", docId: doc.id, value }
     : { state: "violated", docId: doc.id, value };
@@ -252,17 +304,77 @@ function allowedBranches(policyText: string): string[] {
   return [...found];
 }
 
+const BRANCH_NAME_SRC: [string, string][] = [
+  ["CSE", "cse|computer science"],
+  ["IT", "information technology|IT"],
+  ["ECE", "ece|electronics(?: and communication)?"],
+  ["EEE", "eee|electrical(?: and electronics)?"],
+  ["ME", "mechanical(?: engineering)?"],
+  ["CE", "civil(?: engineering)?"],
+  ["AI", "artificial intelligence|ai\\/ml|data science"],
+];
+/**
+ * The student's own branch from a record. Explicit "X branch" /
+ * "in the X branch" / "X student" phrasing wins; a department that
+ * merely speaks ("the IT department confirms Asha is in the
+ * Mechanical branch") is not the student's branch.
+ */
+function studentBranches(text: string): string[] {
+  const tiers: ((src: string) => RegExp)[] = [
+    (s) => new RegExp(`\\b(?:${s})\\s+branch\\b`, "i"),
+    (s) => new RegExp(`\\bbranch\\s*(?:is|:|=)\\s*(?:${s})\\b`, "i"),
+    (s) => new RegExp(`\\b(?:${s})\\s+student\\b`, "i"),
+    (s) => new RegExp(`\\b(?:student|enrolled|belongs|pursuing)\\b[^.]{0,20}?\\b(?:${s})\\b`, "i"),
+    // "in/from/of the X department", unless that department is the
+    // speaker ("the IT department confirms/says/reports …").
+    (s) => new RegExp(`\\b(?:in|from|of)\\s+the\\s+(?:${s})\\s+department\\b(?!\\s+(?:confirms?|says|states?|reports?|announces?|informs?|notifies)\\b)`, "i"),
+    (s) => new RegExp(`\\b(?:${s})\\s+department\\b(?!\\s+(?:confirms?|says|states?|reports?|announces?|informs?|notifies)\\b)`, "i"),
+  ];
+  for (const make of tiers) {
+    const found = BRANCH_NAME_SRC.filter(([, src]) => make(src).test(text)).map(([k]) => k);
+    if (found.length > 0) return found;
+  }
+  // Fallback: any branch mention, with speaking-department mentions
+  // ("the IT department confirms …") stripped first.
+  const cleaned = text.replace(
+    /\b(?:cse|IT|ece|eee|mechanical|civil|computer science|information technology|electronics|electrical)\s+department\s+(?:confirms?|says|states?|reports?|announces?|informs?|notifies)\b/gi,
+    "",
+  );
+  return branchesIn(cleaned);
+}
+
+/**
+ * Branch-specific CGPA exception in a policy, e.g. "CGPA ≥ 7.0 …
+ * except CSE students who need 6.5" → { branch: "CSE", threshold: 6.5 }.
+ */
+function cgpaBranchException(policyText: string): { branch: string; threshold: number } | null {
+  const m = policyText.match(/\b(?:except|exception for|exception:)\b/i);
+  if (!m || m.index === undefined) return null;
+  // Clause runs to the end of its sentence; a decimal point in the
+  // threshold ("need 6.5") must not truncate it.
+  const clause = policyText.slice(m.index + m[0].length).split(/;\s|\.\s+(?=[A-Z])/)[0];
+  const branch = branchesIn(clause)[0];
+  if (!branch) return null;
+  const numbers = [...clause.matchAll(/(\d+(?:\.\d+)?)/g)]
+    .map((x) => parseFloat(x[1]))
+    .filter((n) => n > 0 && n <= 10);
+  if (numbers.length === 0) return null;
+  return { branch, threshold: numbers[numbers.length - 1] };
+}
+
 /* ------------------------------------------------------------------ */
 /* Candidate / company scoping, dates, OR groups                       */
 /* ------------------------------------------------------------------ */
 
 const NAME_STOP = new Set(["does", "is", "the", "a", "an", "will", "can", "should", "what", "who"]);
-/** Candidate first name from the question ("Does Asha qualify…?"), if any. */
+/** Candidate first name from the question ("Does Asha qualify…?"), if any.
+ *  A two-word name ("Does Asha Rahman qualify?") yields the first
+ *  name, which is how records refer to the candidate. */
 function candidateName(question: string): string | null {
   const m =
-    question.match(/\bdoes\s+([A-Z][a-z]+)\s+(?:qualify|meet|satisfy|pass)\b/i) ??
-    question.match(/\bis\s+([A-Z][a-z]+)\s+eligible\b/i) ??
-    question.match(/\b([A-Z][a-z]+)'s\s+eligibility\b/i);
+    question.match(/\bdoes\s+([A-Z][a-z]+)(?:\s+[A-Z][a-z]+)?\s+(?:qualify|meet|satisfy|pass)\b/i) ??
+    question.match(/\bis\s+([A-Z][a-z]+)(?:\s+[A-Z][a-z]+)?\s+eligible\b/i) ??
+    question.match(/\b([A-Z][a-z]+)(?:\s+[A-Z][a-z]+)?'s\s+eligibility\b/i);
   if (!m || NAME_STOP.has(m[1].toLowerCase())) return null;
   return m[1];
 }
@@ -326,6 +438,9 @@ function orKeysIn(policyText: string): Set<FactKey> {
   };
   for (const m of policyText.matchAll(/\bor\b/gi)) {
     const idx = m.index ?? 0;
+    // "7.0 or above" is an inclusive threshold, not an alternative.
+    if (/^\s+(above|below|more|less|higher|lower|better)\b/i.test(policyText.slice(idx + 2)))
+      continue;
     const before = policyText.slice(0, idx);
     const leftStart = Math.max(before.lastIndexOf(","), before.lastIndexOf(";"),
       before.lastIndexOf(". "), before.lastIndexOf(":"));
@@ -344,7 +459,7 @@ export function deterministicVerdict(docs: Doc[], question = ""): Verdict | null
     .filter((d) => !aboutOtherCandidate(d, candidate));
   let finals = classified.filter((d) => d.kind === "final_policy");
   const superseding = finals.filter((d) =>
-    /\b(supersede[sd]?|replaces all|revised final|final revised)\b/i.test(d.text));
+    /\b(supersede[sd]?|replaces all|revised final|final revised|replaces the (?:earlier|previous|prior|old)|updated final policy|replacement final policy)\b/i.test(d.text));
   if (superseding.length === 1 && finals.length > 1) finals = superseding;
   // Several companies' policies in one packet: keep only the company the
   // question asks about, when every other policy names a different one.
@@ -390,23 +505,50 @@ export function deterministicVerdict(docs: Doc[], question = ""): Verdict | null
   }
   if (byKey.size === 0) return null;
 
+  // The student's branch, from the highest-authority record stating
+  // one. Needed both for branch restrictions and for branch-specific
+  // CGPA exceptions ("except CSE students who need 6.5").
+  const withBranch = classified
+    .filter((d) => d.kind !== "final_policy" && d.kind !== "draft_policy" && d.kind !== "message")
+    .map((d) => ({ d, b: studentBranches(d.text) }))
+    .filter((x) => x.b.length > 0)
+    .sort((a, b) => b.d.authority - a.d.authority);
+  const branchDoc = withBranch[0] ?? null;
+
+  let branchEvidence: string[] = [];
+  const exception = finals
+    .map((f) => ({ f, ex: cgpaBranchException(f.text) }))
+    .find((x) => x.ex !== null);
+  const cgpaEntry = byKey.get("cgpa");
+  if (exception?.ex && cgpaEntry && branchDoc?.b.includes(exception.ex.branch)) {
+    cgpaEntry.req = {
+      ...cgpaEntry.req,
+      threshold: exception.ex.threshold,
+      strict: false,
+      label: `CGPA at least ${exception.ex.threshold} (${exception.ex.branch} exception)`,
+    };
+    branchEvidence = [exception.f.id, branchDoc.d.id];
+  }
+
   const results = [...byKey.values()].map(({ req, policyId }) => ({
     req,
     policyId,
     fact: resolveFact(classified, req),
   }));
 
+  // Exception exists but the branch is unknown and the CGPA sits
+  // between the exception and main thresholds: undecidable, not a
+  // proven disqualifier.
+  if (exception?.ex && cgpaEntry && !branchDoc) {
+    const r = results.find((x) => x.req.key === "cgpa");
+    if (r && r.fact.state === "violated" && r.fact.value >= exception.ex.threshold)
+      r.fact = { state: "missing" };
+  }
+
   // 0) Branch restriction, when the governing policy states one.
   const allowed = [...new Set(finals.flatMap((f) => allowedBranches(f.text)))];
-  let branchEvidence: string[] = [];
   if (allowed.length > 0) {
     const policyId = finals.find((f) => allowedBranches(f.text).length > 0)!.id;
-    const records = classified.filter(
-      (d) => d.kind !== "final_policy" && d.kind !== "draft_policy" && d.kind !== "message");
-    const withBranch = records
-      .map((d) => ({ d, b: branchesIn(d.text) }))
-      .filter((x) => x.b.length > 0)
-      .sort((a, b) => b.d.authority - a.d.authority);
     if (withBranch.length === 0) {
       return {
         decision: "insufficient_info",
@@ -424,7 +566,7 @@ export function deterministicVerdict(docs: Doc[], question = ""): Verdict | null
         source: "deterministic",
       };
     }
-    branchEvidence = [policyId, top.d.id];
+    branchEvidence = unique([...branchEvidence, policyId, top.d.id]);
   }
 
   // 0b) Deadline: applied late, or a backlog cleared only after the

@@ -126,10 +126,30 @@ audit cases pass, original 9/9 tests and the demo verdict
 
 Outcome: 7 labelled samples; explain-mode `notes` (draft/superseded/
 message set-asides) shown in the demo; `GET /api/health`; SVG
-favicon + OpenGraph/Twitter metadata; GitHub Actions workflow
-(tests + audit cases + build) with README badge; Gemini env values
-documented. Engine logic untouched; 9/9 tests, 13/13 audit cases and
-the demo verdict unchanged.
+favicon + OpenGraph/Twitter metadata; Gemini env values documented.
+A GitHub Actions workflow was prepared locally but could not be
+pushed (the GitHub App lacked workflow-push permission), so it is
+not in the repo and no CI badge is shown in the README; tests are
+run locally. Engine logic untouched; 9/9 tests, 13/13 audit cases
+and the demo verdict unchanged.
+
+## 11. Final audit fixes (20 Dec)
+
+> "Audit the engine with fresh adversarial phrasings before the
+> submission deadline; fix the medium-severity misses only if the
+> original tests, audit cases and demo verdict stay unchanged."
+
+Outcome: backlog extraction now lets the latest explicit mention
+win ("no backlog was cleared" is not "no backlogs"); a draft
+correction no longer overrides an official record; branch-specific
+CGPA exceptions ("except CSE students who need 6.5") apply when the
+branch is known; a speaking department ("the IT department
+confirms …") is not read as the student's branch; "CGPA above 7.0"
+is strict while "at least / or above" stay inclusive; workshop
+attendance does not satisfy a class-attendance rule; "replaces the
+earlier final policy" supersedes; two-word candidate names scope
+records correctly. New cases in `tests/fix-preview-cases.mts`;
+9/9 tests, 13/13 audit cases and the demo verdict unchanged.
 
 ## Notes
 
